@@ -11,7 +11,7 @@ import { chip, line } from './look'
 import type { HeadInfo, Repo } from './receipt'
 import { READY, readHead, shipState } from './receipt'
 import { docksPane, headerText, isProjectSearch, issuesOf, jiraKeyOf, jiraSection, needsSection, savedPathOf, todoSection, topicOf } from './panel'
-import { KEYS, addUndone, doItNow, fileTodos } from './undone'
+import { KEYS, addUndone, doItNow, pathsOf, stillOpen, todoEntries } from './undone'
 
 // Right-side dock (fullscreen terminal, wide enough): a read-only dashboard of what needs the owner,
 // scoped to the OPEN project only (owner ruled 2026-10-07): its Jira key, its todos, this session's agents.
@@ -55,8 +55,27 @@ function tileColor(s: Section) {
 }
 const ICON: Record<string, string> = { 'Needs you': '🔔', Jira: '🎫', Todos: '📝', 'Left undone': '⚠️' }
 
-async function noteUndone($: EngineInterface, texts: string[]) {
-  if (texts.length) await update($, undone, list => addUndone(list, texts))
+async function noteUndone($: EngineInterface, found: Undone[]) {
+  if (found.length) await update($, undone, list => addUndone(list, found))
+  await pruneUndone($)
+}
+
+// Closes entries whose TODO or skip line is gone from its file. Runs after each write and on the tick, which
+// catches files changed by a shell command or by a subagent.
+async function pruneUndone($: EngineInterface) {
+  const paths = pathsOf(await read($, undone))
+  if (!paths.length) return
+  const files: Record<string, string | null> = {}
+  for (const p of paths) {
+    if (await $.fs.exists(p).catch(() => true)) {
+      const text = await $.fs.read(p).catch(() => undefined)
+      if (text !== undefined) files[p] = text
+    } else files[p] = null
+  }
+  await update($, undone, list => {
+    const kept = stillOpen(list, files)
+    return kept.length === list.length ? list : kept
+  })
 }
 
 async function doNow($: EngineInterface, u: Undone) {
@@ -153,6 +172,7 @@ async function learnRate($: EngineInterface, m: string | undefined, usd: number 
 async function onTick($: EngineInterface) {
   const now = await $.clock.now()
   await update($, tick, () => now)
+  await pruneUndone($).catch(() => undefined)
   const last = await read($, lastAt)
   const s = cacheState(last, now, (await read($, ttlMin)) * 60_000, await read($, warnedFor))
   if (s?.shouldWarn) {
@@ -225,13 +245,13 @@ export const register: Register = (on, options) => {
   on('tool.call', { tool: 'Write' }, async ($, e, next) => {
     const before = await $.fs.read(e.file_path).catch(() => '')
     const ran = await next(e)
-    await noteUndone($, fileTodos(e.file_path, e.content, before)).catch(() => undefined)
+    await noteUndone($, todoEntries(e.file_path, e.content, before)).catch(() => undefined)
     return ran
   })
 
   on('tool.call', { tool: 'Edit' }, async ($, e, next) => {
     const ran = await next(e)
-    await noteUndone($, fileTodos(e.file_path, e.new_string, e.old_string)).catch(() => undefined)
+    await noteUndone($, todoEntries(e.file_path, e.new_string, e.old_string)).catch(() => undefined)
     return ran
   })
 
