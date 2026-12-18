@@ -7,7 +7,8 @@ export type Spawn = { id: string; type: string; parent?: string; description: st
 export type Agent = Spawn & { status: string; elapsed: string; effort: string; tokens: number; usd: number; now?: string }
 // Per loop ('' = the main conversation): what its turn.step results report.
 export type LoopUsage = { model: string; effort: string; tokens: number }
-export type Undone = { text: string }
+// `path` and `line` (the trimmed source line) let the card close an entry once the line is gone; absent on entries from before 0.4.2.
+export type Undone = { text: string; path?: string; line?: string }
 export type JiraIssue = { key: string; summary: string; status: string }
 // 'waiting' until a project-wide Jira search runs this session; 'unavailable' when it failed.
 export type JiraState = 'waiting' | 'unavailable' | JiraIssue[]
